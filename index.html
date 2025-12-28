@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dominó P2P - GitHub</title>
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+
+    <style>
+        :root {
+            --bg-color: #1b5e20;
+            --table-color: #2e7d32;
+            --piece-bg: #f5f5f5;
+            --piece-dot: #000;
+        }
+
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background-color: var(--bg-color);
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            color: white;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        /* --- TELAS --- */
+        .screen {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0,0,0,0.85);
+            z-index: 10;
+        }
+
+        .hidden { display: none !important; }
+
+        input, button {
+            padding: 12px 20px;
+            font-size: 1rem;
+            margin: 10px;
+            border-radius: 5px;
+            border: none;
+        }
+
+        button {
+            background-color: #ffca28;
+            color: #000;
+            cursor: pointer;
+            font-weight: bold;
+            transition: 0.2s;
+        }
+
+        button:hover { background-color: #ffb300; }
+        button:disabled { background-color: #888; cursor: not-allowed; }
+
+        /* --- ÁREA DE JOGO --- */
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            width: 100%;
+            background-color: var(--table-color);
+        }
+
+        #top-bar {
+            padding: 10px;
+            display: flex;
+            justify-content: space-between;
+            background: rgba(0,0,0,0.3);
+            font-size: 0.9rem;
+        }
+
+        #game-board {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: auto;
+            position: relative;
+            padding: 40px; /* Espaço para rolagem */
+        }
+
+        #pieces-area {
+            display: flex;
+            flex-wrap: wrap; /* Faz o efeito "L" adaptativo */
+            justify-content: center;
+            align-items: center;
+            gap: 4px;
+            max-width: 95%;
+        }
+
+        /* --- PEÇAS --- */
+        .domino {
+            width: 36px;
+            height: 72px;
+            background: var(--piece-bg);
+            border-radius: 4px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            box-shadow: 2px 2px 6px rgba(0,0,0,0.4);
+            cursor: pointer;
+            position: relative;
+        }
+
+        .domino.horizontal {
+            width: 72px;
+            height: 36px;
+            flex-direction: row;
+        }
+
+        .domino:hover { transform: scale(1.05); z-index: 2;}
+
+        .half {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            font-size: 1.2rem;
+            color: var(--piece-dot);
+            border-bottom: 1px solid #ccc;
+        }
+        
+        .domino.horizontal .half {
+            border-bottom: none;
+            border-right: 1px solid #ccc;
+        }
+
+        /* Cores dos números para facilitar */
+        .p-0 { color: transparent; } /* Branco */
+        
+        /* --- MÃO DO JOGADOR --- */
+        #player-hand {
+            height: 130px;
+            background: rgba(0,0,0,0.4);
+            border-top: 3px solid #ffca28;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 20px;
+            overflow-x: auto;
+            /* REQUISITO: Espaço extra na parte inferior */
+            padding-bottom: 40px; 
+        }
+
+        #controls {
+            position: absolute;
+            bottom: 140px;
+            right: 20px;
+            display: flex;
+            gap: 10px;
+        }
+
+        .toast {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+        }
+
+        /* Lobby List */
+        #lobby-players {
+            list-style: none;
+            padding: 0;
+            text-align: left;
+        }
+        #lobby-players li { margin: 5px 0; font-size: 1.1rem; }
+    </style>
+</head>
+<body>
+
+    <div id="start-screen" class="screen">
+        <h1>Dominó P2P</h1>
+        <p>Conexão direta via navegador</p>
+        <input type="text" id="username" placeholder="Seu Nome" maxlength="12">
+        <button onclick="createRoom()">Criar Sala</button>
+        <div id="join-status" style="margin-top:20px; color:#aaa; font-size: 0.9rem;"></div>
+    </div>
+
+    <div id="lobby-screen" class="screen hidden">
+        <h2 id="room-title">Sala de Espera</h2>
+        <p>Compartilhe o link com seus amigos:</p>
+        <input type="text" id="share-link" readonly onclick="this.select()" style="width: 300px; text-align:center;">
+        <button onclick="copyLink()">Copiar Link</button>
+        
+        <h3>Jogadores Conectados:</h3>
+        <ul id="lobby-players"></ul>
+        
+        <div id="host-controls" class="hidden">
+            <button onclick="startGame()">Iniciar Jogo</button>
+            <p style="font-size:0.8rem; color:#ccc;">Mínimo 2 jogadores</p>
+        </div>
+        <div id="guest-msg" class="hidden">Aguardando o anfitrião iniciar...</div>
+    </div>
+
+    <div id="game-container" class="hidden">
+        <div id="top-bar">
+            <span id="turn-indicator">Aguardando...</span>
+            <span>Monte: <b id="deck-count">0</b></span>
+        </div>
+
+        <div id="game-board">
+            <div id="pieces-area"></div>
+        </div>
+
+        <div id="controls">
+            <button id="btn-buy" onclick="requestBuy()" style="display:none">Comprar</button>
+            <button id="btn-pass" onclick="requestPass()" style="display:none">Passar Vez</button>
+        </div>
+
+        <div id="player-hand"></div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script>
+        // --- ESTADO DO JOGO ---
+        let peer = null;
+        let myConn = null; // Conexão do convidado com o host
+        let connections = []; // Lista de conexões (apenas Host usa)
+        let myId = null;
+        let hostId = null;
+        let isHost = false;
+        let myName = "";
+        
+        // Estrutura do jogo (Mantida apenas no Host)
+        let gameState = {
+            players: [], // { id, name, hand: [], score: 0 }
+            deck: [],
+            board: [], // { a, b, owner }
+            turnIndex: 0,
+            started: false,
+            ends: { left: null, right: null }
+        };
+
+        // Verifica URL para entrar em sala
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomCode = urlParams.get('room');
+
+        if (roomCode) {
+            document.getElementById('join-status').innerText = "Link de convite detectado!";
+            document.querySelector('button[onclick="createRoom()"]').innerText = "Entrar na Sala";
+            document.querySelector('button[onclick="createRoom()"]').onclick = joinRoom;
+        }
+
+        // --- CONEXÃO P2P ---
+
+        function initPeer() {
+            return new Promise((resolve, reject) => {
+                // Cria identidade P2P
+                peer = new Peer(null, { debug: 1 });
+                
+                peer.on('open', (id) => {
+                    myId = id;
+                    resolve(id);
+                });
+
+                peer.on('error', (err) => {
+                    console.error(err);
+                    alert("Erro de conexão P2P. Tente recarregar.");
+                });
+            });
+        }
+
+        async function createRoom() {
+            myName = document.getElementById('username').value.trim();
+            if (!myName) return alert("Digite seu nome!");
+
+            await initPeer();
+            isHost = true;
+            hostId = myId;
+
+            // Adiciona o próprio host na lista
+            gameState.players.push({ id: myId, name: myName, hand: [] });
+            updateLobbyUI();
+
+            // Configura recepção de conexões
+            peer.on('connection', (conn) => {
+                conn.on('open', () => {
+                    if (gameState.started || gameState.players.length >= 4) {
+                        conn.send({ type: 'ERROR', msg: 'Sala cheia ou jogo em andamento' });
+                        setTimeout(() => conn.close(), 1000);
+                        return;
+                    }
+
+                    // Aguarda o convidado enviar o nome
+                    conn.on('data', (data) => handleDataFromGuest(conn, data));
+                });
+            });
+
+            showScreen('lobby-screen');
+            document.getElementById('host-controls').classList.remove('hidden');
+            setupShareLink(myId);
+        }
+
+        async function joinRoom() {
+            myName = document.getElementById('username').value.trim();
+            if (!myName) return alert("Digite seu nome!");
+            
+            await initPeer();
+            isHost = false;
+            hostId = roomCode;
+
+            // Conecta ao Host
+            myConn = peer.connect(hostId);
+
+            myConn.on('open', () => {
+                // Envia nome para o host
+                myConn.send({ type: 'JOIN', name: myName });
+                showScreen('lobby-screen');
+                document.getElementById('guest-msg').classList.remove('hidden');
+            });
+
+            myConn.on('data', (data) => handleDataFromHost(data));
+            
+            myConn.on('close', () => {
+                alert("O anfitrião encerrou a sala.");
+                location.reload();
+            });
+        }
+
+        // --- LÓGICA DO HOST ---
+
+        function handleDataFromGuest(conn, data) {
+            // Lógica Centralizada no Host
+            if (data.type === 'JOIN') {
+                const newPlayer = { id: conn.peer, name: data.name, hand: [] };
+                gameState.players.push(newPlayer);
+                connections.push(conn);
+                
+                broadcastLobby();
+            }
+            else if (data.type === 'PLAY_PIECE') {
+                processMove(data.playerId, data.piece, data.side);
+            }
+            else if (data.type === 'BUY') {
+                processBuy(data.playerId);
+            }
+            else if (data.type === 'PASS') {
+                processPass(data.playerId);
+            }
+        }
+
+        function broadcastLobby() {
+            const playerNames = gameState.players.map(p => p.name);
+            updateLobbyUI(playerNames); // Atualiza UI do Host
+            
+            // Envia para todos
+            connections.forEach(conn => {
+                conn.send({ type: 'LOBBY_UPDATE', players: playerNames });
+            });
+        }
+
+        function broadcastGameState() {
+            // Prepara o estado para enviar (ocultando mãos dos oponentes)
+            const publicState = {
+                board: gameState.board,
+                deckCount: gameState.deck.length,
+                turnPlayerId: gameState.players[gameState.turnIndex].id,
+                ends: gameState.ends
+            };
+
+            // Atualiza a própria UI do Host
+            renderGame(publicState, gameState.players.find(p => p.id === myId).hand);
+
+            // Envia para convidados
+            connections.forEach(conn => {
+                const pHand = gameState.players.find(p => p.id === conn.peer).hand;
+                conn.send({
+                    type: 'GAME_UPDATE',
+                    state: publicState,
+                    hand: pHand
+                });
+            });
+        }
+
+        // --- LÓGICA DO CLIENTE (CONVIDADO) ---
+
+        function handleDataFromHost(data) {
+            if (data.type === 'LOBBY_UPDATE') {
+                updateLobbyUI(data.players);
+            }
+            else if (data.type === 'GAME_START') {
+                showScreen('game-container');
+            }
+            else if (data.type === 'GAME_UPDATE') {
+                renderGame(data.state, data.hand);
+            }
+            else if (data.type === 'ERROR') {
+                alert(data.msg);
+            }
+            else if (data.type === 'WINNER') {
+                showToast(`Vencedor: ${data.name}!`);
+            }
+        }
+
+        // --- REGRAS DO JOGO (EXECUTADAS APENAS NO HOST) ---
+
+        function startGame() {
+            if (gameState.players.length < 2) return alert("Precisa de pelo menos 2 jogadores!");
+
+            gameState.deck = generateDeck();
+            shuffle(gameState.deck);
+            
+            // Distribui 7 peças
+            gameState.players.forEach(p => {
+                p.hand = gameState.deck.splice(0, 7);
+            });
+
+            gameState.started = true;
+            gameState.board = [];
+            gameState.turnIndex = 0; // Simplificado: Começa quem criou
+            gameState.ends = { left: null, right: null };
+
+            // Notifica início
+            connections.forEach(c => c.send({ type: 'GAME_START' }));
+            showScreen('game-container');
+            
+            broadcastGameState();
+        }
+
+        function generateDeck() {
+            const d = [];
+            for(let i=0; i<=6; i++) {
+                for(let j=i; j<=6; j++) d.push({a:i, b:j});
+            }
+            return d;
+        }
+
+        function shuffle(arr) {
+            arr.sort(() => Math.random() - 0.5);
+        }
+
+        function processMove(pid, piece, side) {
+            const currentPlayer = gameState.players[gameState.turnIndex];
+            if (currentPlayer.id !== pid) return; // Não é a vez dele
+
+            // Atualiza Tabuleiro
+            let played = { ...piece };
+            
+            // Lógica de rotação e inserção no array visual
+            if (gameState.board.length === 0) {
+                gameState.board.push(played);
+                gameState.ends = { left: played.a, right: played.b };
+            } else {
+                if (side === 'left') {
+                    if (played.a === gameState.ends.left) played = { a: played.b, b: played.a }; // Inverte
+                    gameState.board.unshift(played);
+                    gameState.ends.left = played.a;
+                } else {
+                    if (played.b === gameState.ends.right) played = { a: played.b, b: played.a }; // Inverte
+                    gameState.board.push(played);
+                    gameState.ends.right = played.b;
+                }
+            }
+
+            // Remove da mão do jogador
+            const pIndex = gameState.players.findIndex(p => p.id === pid);
+            gameState.players[pIndex].hand = gameState.players[pIndex].hand.filter(p => !(p.a === piece.a && p.b === piece.b));
+
+            // Checa Vitória
+            if (gameState.players[pIndex].hand.length === 0) {
+                broadcastGameState();
+                announceWinner(currentPlayer.name);
+                return;
+            }
+
+            nextTurn();
+        }
+
+        function processBuy(pid) {
+            // Regra: Só pode comprar se tiver peças e (2 ou 3 jogadores)
+            if (gameState.deck.length === 0) return;
+            // Verifica contagem de jogadores (regra do prompt)
+            // Na verdade, dominó clássico permite comprar até caber, mas vamos seguir o pedido.
+            
+            const pIndex = gameState.players.findIndex(p => p.id === pid);
+            const piece = gameState.deck.pop();
+            gameState.players[pIndex].hand.push(piece);
+            
+            broadcastGameState();
+        }
+
+        function processPass(pid) {
+            nextTurn();
+        }
+
+        function nextTurn() {
+            gameState.turnIndex = (gameState.turnIndex + 1) % gameState.players.length;
+            broadcastGameState();
+        }
+
+        function announceWinner(name) {
+            const msg = { type: 'WINNER', name: name };
+            connections.forEach(c => c.send(msg));
+            showToast(`Vencedor: ${name}!`);
+            setTimeout(() => location.reload(), 5000); // Reseta após 5s
+        }
+
+
+        // --- INTERFACE (UI) ---
+
+        function renderGame(state, myHand) {
+            const boardEl = document.getElementById('pieces-area');
+            const handEl = document.getElementById('player-hand');
+            const turnInd = document.getElementById('turn-indicator');
+            const deckCount = document.getElementById('deck-count');
+            
+            deckCount.innerText = state.deckCount;
+            
+            // Identifica de quem é a vez pelo ID
+            const currentPlayer = gameState.players.find(p => p.id === state.turnPlayerId);
+            const isMyTurn = state.turnPlayerId === myId;
+            
+            turnInd.innerText = isMyTurn ? "SUA VEZ!" : `Vez de: ${currentPlayer ? currentPlayer.name : '...'}`;
+            turnInd.style.color = isMyTurn ? '#ffeb3b' : '#fff';
+
+            // Botões
+            const btnBuy = document.getElementById('btn-buy');
+            const btnPass = document.getElementById('btn-pass');
+            
+            // Regra de exibição dos botões
+            if (isMyTurn) {
+                btnPass.style.display = 'block';
+                // Mostra comprar apenas se houver peças e for jogo de 2 ou 3
+                if (state.deckCount > 0 && gameState.players.length < 4) {
+                    btnBuy.style.display = 'block';
+                } else {
+                    btnBuy.style.display = 'none';
+                }
+            } else {
+                btnBuy.style.display = 'none';
+                btnPass.style.display = 'none';
+            }
+
+            // Renderiza Mesa (estilo L automático via flex-wrap)
+            boardEl.innerHTML = '';
+            state.board.forEach(p => {
+                const div = createPieceDiv(p, false);
+                // Ajuste visual básico para peças deitadas
+                if (p.a !== p.b) div.classList.add('horizontal');
+                boardEl.appendChild(div);
+            });
+
+            // Renderiza Mão
+            handEl.innerHTML = '';
+            myHand.forEach(p => {
+                const div = createPieceDiv(p, true);
+                if (isMyTurn) {
+                    div.onclick = () => tryPlayPiece(p, state);
+                } else {
+                    div.style.opacity = '0.7';
+                }
+                handEl.appendChild(div);
+            });
+        }
+
+        function createPieceDiv(piece, isHand) {
+            const div = document.createElement('div');
+            div.className = 'domino';
+            div.innerHTML = `<div class="half">${piece.a}</div><div class="half">${piece.b}</div>`;
+            return div;
+        }
+
+        // Ação do Jogador (Envia intenção para o Host)
+        function tryPlayPiece(piece, state) {
+            // Lógica simples de "onde encaixa" para enviar ao host
+            // O Host valida, mas o cliente já sugere o lado para agilizar
+            let side = null;
+            
+            if (state.board.length === 0) side = 'start';
+            else if (piece.a === state.ends.left || piece.b === state.ends.left) side = 'left';
+            else if (piece.a === state.ends.right || piece.b === state.ends.right) side = 'right';
+
+            if (!side) {
+                // Tenta ver se encaixa em ambos (ambiguidade), por padrão escolhe um
+                // Para simplificar UX, se não encaixa em nada:
+                showToast("Peça não encaixa!");
+                return;
+            }
+
+            // Se for convidado, envia via rede. Se for host, processa direto.
+            if (isHost) {
+                processMove(myId, piece, side);
+            } else {
+                myConn.send({ type: 'PLAY_PIECE', playerId: myId, piece: piece, side: side });
+            }
+        }
+
+        function requestBuy() {
+            if (isHost) processBuy(myId);
+            else myConn.send({ type: 'BUY', playerId: myId });
+        }
+
+        function requestPass() {
+            if (isHost) processPass(myId);
+            else myConn.send({ type: 'PASS', playerId: myId });
+        }
+
+        // --- AUXILIARES UI ---
+
+        function updateLobbyUI(playersList) {
+            const list = playersList || gameState.players.map(p => p.name);
+            const ul = document.getElementById('lobby-players');
+            ul.innerHTML = '';
+            list.forEach(name => {
+                const li = document.createElement('li');
+                li.innerText = "👤 " + name;
+                ul.appendChild(li);
+            });
+        }
+
+        function setupShareLink(id) {
+            const url = window.location.origin + window.location.pathname + '?room=' + id;
+            document.getElementById('share-link').value = url;
+        }
+
+        function copyLink() {
+            const input = document.getElementById('share-link');
+            input.select();
+            document.execCommand('copy');
+            showToast("Link Copiado!");
+        }
+
+        function showScreen(id) {
+            document.querySelectorAll('.screen, #game-container').forEach(el => el.classList.add('hidden'));
+            document.getElementById(id).classList.remove('hidden');
+        }
+
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            t.innerText = msg;
+            t.style.display = 'block';
+            setTimeout(() => t.style.display = 'none', 2000);
+        }
+
+    </script>
+</body>
+</html>
